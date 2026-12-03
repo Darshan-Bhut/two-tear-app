@@ -1,3 +1,4 @@
+```yaml
 name: CI/CD - Two-Tier Flask App
 
 on:
@@ -18,9 +19,11 @@ env:
   PYTHON_VERSION: "3.13"
 
 jobs:
+
   dependencies:
     name: Install and cache dependencies
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -40,10 +43,12 @@ jobs:
       - name: Show dependency tree
         run: pipdeptree
 
+
   code-review:
     name: Lint and unit tests
     runs-on: ubuntu-latest
     needs: dependencies
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -67,10 +72,12 @@ jobs:
       - name: Run unit tests
         run: pytest tests/ -v --tb=short
 
+
   security:
     name: Security checks
     runs-on: ubuntu-latest
     needs: code-review
+
     steps:
       - name: Checkout full Git history
         uses: actions/checkout@v4
@@ -95,13 +102,13 @@ jobs:
           curl -sSfL \
             "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin gitleaks
+
           gitleaks version
 
       - name: Scan Git history for secrets
         run: gitleaks detect --source . --no-banner --redact --exit-code 1
 
-      # This builds a temporary image on the GitHub runner for vulnerability scanning.
-      # It does NOT log in to or push to Docker Hub/a container registry.
+      # Build temporary image for security scanning
       - name: Build image for Trivy scan
         uses: docker/build-push-action@v6
         with:
@@ -121,17 +128,21 @@ jobs:
           severity: CRITICAL
           ignore-unfixed: true
 
+
   deploy:
     name: SSH to server, build image there, and deploy
     runs-on: ubuntu-latest
     needs: security
+
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
     environment: production
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      # Validate GitHub Secrets
       - name: Validate deployment settings
         shell: bash
         env:
@@ -139,45 +150,60 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+
         run: |
           set -euo pipefail
+
           [[ -n "$SSH_HOST" ]] || { echo "::error::SSH_HOST is missing"; exit 1; }
           [[ -n "$SSH_USER" ]] || { echo "::error::SSH_USER is missing"; exit 1; }
           [[ -n "$SSH_KEY" ]] || { echo "::error::SSH_KEY is missing"; exit 1; }
           [[ -n "$DEPLOY_PATH" ]] || { echo "::error::DEPLOY_PATH is missing"; exit 1; }
+
           [[ "$DEPLOY_PATH" == /* && "$DEPLOY_PATH" != "/" ]] || {
             echo "::error::DEPLOY_PATH must be an absolute path other than /"
             exit 1
           }
 
+      # Configure SSH
       - name: Configure SSH
+        shell: bash
         env:
-        SSH_KEY: ${{ secrets.SSH_KEY }}
-        SSH_HOST: ${{ secrets.SSH_HOST }}
-        SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+
         run: |
-           mkdir -p ~/.ssh
+          set -euo pipefail
 
-           printf '%s\n' "$SSH_KEY" > ~/.ssh/flaskapp
+          mkdir -p ~/.ssh
 
-           chmod 600 ~/.ssh/flaskapp
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flaskapp
 
-           ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/flaskapp
 
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/known_hosts
+
+      # Create deployment directory
       - name: Create deployment directory on server
+        shell: bash
         env:
-        SSH_HOST: ${{ secrets.SSH_HOST }}
-        SSH_USER: ${{ secrets.SSH_USER }}
-        SSH_PORT: ${{ secrets.SSH_PORT }}
-        DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+
         run: |
           ssh -p "$SSH_PORT" \
-          -i ~/.ssh/flaskapp \
-          "$SSH_USER@$SSH_HOST" \
-          "mkdir -p '$DEPLOY_PATH'"
+            -i ~/.ssh/flaskapp \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$SSH_USER@$SSH_HOST" \
+            "mkdir -p '$DEPLOY_PATH'"
 
-      # Copy application source to the server. The server's .env file is excluded
-      # so deployment will not overwrite production secrets.
+      # Copy application source to server
       - name: Copy application source to server
         shell: bash
         env:
@@ -185,6 +211,7 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+
         run: |
           rsync -az \
             --exclude='.git/' \
@@ -196,11 +223,10 @@ jobs:
             --exclude='.env' \
             --exclude='.env.*' \
             --exclude='!.env.example' \
-            -e "ssh -p ${SSH_PORT} -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+            -e "ssh -p ${SSH_PORT} -i ~/.ssh/flaskapp -o BatchMode=yes -o StrictHostKeyChecking=yes" \
             ./ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
 
-      # The Docker build happens ON THE SERVER after SSH login.
-      # No Docker Hub/container-registry login is performed by this workflow.
+      # Build and deploy directly on VPS
       - name: Build and start containers on server
         shell: bash
         env:
@@ -208,76 +234,96 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+
         run: |
           ssh -p "$SSH_PORT" \
-            -i ~/.ssh/deploy_key \
+            -i ~/.ssh/flaskapp \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$SSH_USER@$SSH_HOST" \
             "bash -s -- '$DEPLOY_PATH'" <<'ENDSSH'
+
           set -euo pipefail
+
           DEPLOY_PATH="$1"
 
           echo "Connected to server: $(hostname)"
           echo "Deployment directory: $DEPLOY_PATH"
+
           cd "$DEPLOY_PATH"
 
-          # Confirm Docker Engine and Compose are installed.
           docker --version
           docker compose version
 
-          # Validate the Compose configuration before changing containers.
           docker compose config --quiet
 
-          echo "Building Docker image on the server..."
+          echo "Building Docker image on VPS..."
+
           docker compose build --pull
 
           echo "Starting updated containers..."
+
           docker compose up -d --remove-orphans
 
           echo "Current container status:"
+
           docker compose ps
 
           echo "Removing unused dangling images..."
+
           docker image prune -f
 
-          echo "Deployment completed."
+          echo "Deployment completed successfully."
+
           ENDSSH
 
+      # Health check
       - name: Smoke test application on server
         shell: bash
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+
         run: |
           ssh -p "$SSH_PORT" \
-            -i ~/.ssh/deploy_key \
+            -i ~/.ssh/flaskapp \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$SSH_USER@$SSH_HOST" <<'ENDSSH'
+
           set -euo pipefail
+
           APP_PORT=5000
           MAX_WAIT=60
           INTERVAL=5
           elapsed=0
 
-          echo "Waiting for http://localhost:${APP_PORT}/health ..."
+          echo "Waiting for application health check..."
+
           until curl -fsS --max-time 5 \
             "http://localhost:${APP_PORT}/health" -o /dev/null; do
+
             if (( elapsed >= MAX_WAIT )); then
-              echo "Health check failed after ${MAX_WAIT} seconds."
+              echo "Health check failed."
+
               docker ps -a
               docker compose logs --tail=80 || true
+
               exit 1
             fi
+
             sleep "$INTERVAL"
             elapsed=$((elapsed + INTERVAL))
+
           done
 
           echo "Application health check passed."
+
           ENDSSH
 
+      # Remove SSH private key
       - name: Remove SSH private key
         if: always()
-        run: rm -f ~/.ssh/deploy_key
+        run: rm -f ~/.ssh/flaskapp
+```
