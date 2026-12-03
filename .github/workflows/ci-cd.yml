@@ -174,13 +174,11 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
-          ssh -p "$SSH_PORT" \
-            -i ~/.ssh/deploy_key \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$SSH_USER@$SSH_HOST" \
-            "mkdir -p '$DEPLOY_PATH'"
+          ssh -p "${{ secrets.SSH_PORT }}" \
+          -i ~/.ssh/id_ed25519 \
+          -o StrictHostKeyChecking=no \
+          ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} \
+          "mkdir -p '${{ secrets.DEPLOY_PATH }}'"
 
       # Copy application source to the server. The server's .env file is excluded
       # so deployment will not overwrite production secrets.
