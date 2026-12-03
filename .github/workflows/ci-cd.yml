@@ -1,4 +1,4 @@
-```yaml
+
 name: CI/CD - Two-Tier Flask App
 
 on:
