@@ -326,4 +326,3 @@ jobs:
       - name: Remove SSH private key
         if: always()
         run: rm -f ~/.ssh/flaskapp
-```
