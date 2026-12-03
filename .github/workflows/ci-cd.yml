@@ -165,7 +165,7 @@ jobs:
             exit 1
           }
 
-      # Configure SSH
+    # Configure SSH
       - name: Configure SSH
         shell: bash
         env:
