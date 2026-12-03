@@ -174,17 +174,10 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
 
         run: |
-          set -euo pipefail
-
-          mkdir -p ~/.ssh
-
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/flaskapp
-
-          chmod 600 ~/.ssh/flaskapp
-
+           mkdir -p ~/.ssh
+           printf '%s\n' "$SSH_KEY" > ~/.ssh/flaskapp
+           chmod 600 ~/.ssh/flaskapp
           ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
-
-          chmod 600 ~/.ssh/known_hosts
 
       # Create deployment directory
       - name: Create deployment directory on server
